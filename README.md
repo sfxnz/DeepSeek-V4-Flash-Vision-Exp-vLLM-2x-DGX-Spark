@@ -1,3 +1,7 @@
+![DEEPSEEK V4 · Flash Vision Exp / MXFP4 + FP8 / vLLM / 2× DGX Spark](assets/hero.svg)
+
+[Recipes](https://github.com/sfxnz/spark-recipes) · [Fit Explorer](https://huggingface.co/spaces/sfxnz/dgx-spark-fit-explorer) · [X](https://x.com/sfxnz)
+
 # DeepSeek-V4-Flash-Vision-Exp · vLLM · 2× DGX Spark
 
 Serve [deepseek-ai/DeepSeek-V4-Flash-Vision-Exp](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp) across two NVIDIA DGX Spark (GB10) nodes at tensor-parallel 2.
@@ -8,15 +12,17 @@ Stock `vllm/vllm-openai` does not run MXFP4 CSA/HCA on sm_121. Build `dsv4-flash
 
 Pinned snapshot: `86f746b36186f0e567729a5c06a8c918caba82a9`.
 
-## Measured on 2× DGX Spark (L.A.I.L lab)
+## Measured on 2× DGX Spark
 
-Decode only. Streamed greedy, thinking off, 200 completion tokens, 3-run median. `max-num-seqs=2`, fp8 KV pinned at 12 GiB (`12884901888`), context 1048576, DSpark-6, CUDA graphs. Prose is the low-acceptance regime. Structured (count 1→200) is the high-acceptance regime.
+Latency during the original decode test. Streamed greedy, thinking off, 200 completion tokens, 3-run median. `max-num-seqs=2`, fp8 KV pinned at 12 GiB (`12884901888`), context 1048576, DSpark-6, CUDA graphs. Prose is the low-acceptance regime. Structured (count 1→200) is the high-acceptance regime.
 
-<!-- BEGIN generated measured from recipe.yaml — edit recipe.yaml and run kit/render.py -->
-| Phase | Concurrency | Decode tok/s (median per stream) | Aggregate tok/s | TTFT p50 |
-|---|---|---:|---:|---:|
-| prose | 1 | 26.2 | 26.2 | 0.39 s |
-| prose | 2 | 20.5 | 40.5 | 0.40 s |
+<!-- BEGIN generated measured from recipe.yaml - edit recipe.yaml and run kit/render.py -->
+Decode speed is pending a verified prose run at `T=0.7-1.0` with thinking on.
+
+| Phase | Concurrency | TTFT p50 |
+|---|---|---:|
+| prose | 1 | 0.39 s |
+| prose | 2 | 0.40 s |
 <!-- END generated measured -->
 
 Engine log: GPU KV cache size 1,250,741 tokens, 1.19× concurrency at 1,048,576. vLLM needs 11.04 GiB for one 1M request. An 8 GiB pin estimates max len 289024. Do not use a 26 GiB community pin on this UMA leftover.
@@ -33,10 +39,10 @@ Receipts for the boot decisions behind these defaults (pin, DSpark-6, MHC off, s
 
 ## Requirements
 
-- Two DGX Sparks on the QSFP RoCE link (stock `10.100.8.1` / `10.100.8.2`)
+- Two DGX Sparks on the QSFP RoCE link
 - Docker + NVIDIA Container Toolkit on both nodes
 - About 160 GiB free disk per node for the weights
-- SSH from the head node to the worker (`spark2` in this lab)
+- SSH from the head node to the worker
 - Exclusive GPUs. Do not start this recipe while another `--gpus all` serve is up.
 
 ```bash
@@ -57,22 +63,22 @@ The Dockerfile starts from `eugr/spark-vllm-b12x:latest@sha256:7dc02f162929943ba
 
 ## Quick start
 
-On the head Spark (`spark1`):
+On the head Spark:
 
 ```bash
 chmod +x run.sh stop.sh
 ./run.sh
 ```
 
-The head script copies itself to `spark2`, starts the worker, waits 25s, then starts rank 0. First boot is weight load plus warmup. `run.sh` forwards `SNAPSHOT_SHA`, `HF_CACHE`, `MODEL`, and `VLLM_USE_B12X_MHC` to the worker. Download uses `--revision "$SNAPSHOT_SHA"`. If `ORCHESTRATE=auto`, `ROLE=head`, `NNODES>1`, and SSH to `WORKER_HOST` fails, the script exits 1. It does not start a TP=2 head rank alone.
+The head script copies itself to the worker, starts the worker, waits 25s, then starts rank 0. First boot is weight load plus warmup. `run.sh` forwards `SNAPSHOT_SHA`, `HF_CACHE`, `MODEL`, and `VLLM_USE_B12X_MHC` to the worker. Download uses `--revision "$SNAPSHOT_SHA"`. If `ORCHESTRATE=auto`, `ROLE=head`, `NNODES>1`, and SSH to `WORKER_HOST` fails, the script exits 1. It does not start a TP=2 head rank alone.
 
 If SSH is not set up, start the worker yourself, then the head:
 
 ```bash
-# spark2
+# the worker
 ROLE=worker ./run.sh
 
-# spark1
+# the head
 ROLE=head ./run.sh
 ```
 
@@ -115,11 +121,11 @@ Stop both ranks from the head:
 ./stop.sh
 ```
 
-`ORCHESTRATE=auto` (default) also stops the worker over SSH. If that probe fails, `stop.sh` prints to stderr and exits 1. `ORCHESTRATE=0` stops only the local container. The worker hostname is `WORKER_HOST`, else `$PWD/.run-state/worker_host`, else `spark2`.
+`ORCHESTRATE=auto` (default) also stops the worker over SSH. If that probe fails, `stop.sh` prints to stderr and exits 1. `ORCHESTRATE=0` stops only the local container. The script checks `WORKER_HOST` and `$PWD/.run-state/worker_host` before using its fallback.
 
 ## Defaults
 
-<!-- BEGIN generated defaults from recipe.yaml — edit recipe.yaml and run kit/render.py -->
+<!-- BEGIN generated defaults from recipe.yaml - edit recipe.yaml and run kit/render.py -->
 | Setting | Value |
 |---|---|
 | Image | `dsv4-flash-vision-sm121` |
@@ -149,8 +155,8 @@ There is no Jinja chat template. Use `--tokenizer-mode deepseek_v4` and `chat_te
 ## Environment
 
 ```bash
-export HEAD_IP=10.100.8.1
-export WORKER_HOST=spark2
+export HEAD_IP=192.0.2.1  # replace with the head's fabric address
+export WORKER_HOST=worker.example  # replace with the worker SSH name
 export IFACE=enp1s0f1np1
 export HCA=rocep1s0f1
 export PORT=8000
@@ -171,7 +177,7 @@ python3 bench_decode.py --phase structured # one phase only
 
 ```bash
 docker logs -f dsv4-flash-vision-exp
-ssh spark2 docker logs -f dsv4-flash-vision-exp
+ssh "$WORKER_HOST" docker logs -f dsv4-flash-vision-exp
 ```
 
 ## License
